@@ -185,10 +185,11 @@ struct _DvEngine {
     /* Progressive load threads. cancel belongs to the CURRENT load only: each load
      * gets a fresh one (never g_cancellable_reset on one a thread may be reading),
      * and the thread holds its own reference. active_loads counts running load
-     * threads so dv_engine_free can wait for all of them, not just the newest. */
+     * threads: dv_engine_free never waits for them (closing must not block on a long
+     * decode); the last one to finish destroys an engine that was freed meanwhile. */
     GCancellable   *cancel;
     gint            active_loads;
-    GCond           loads_done;
+    gboolean        dead;         /* dv_engine_free was called: post_result drops, last load thread destroys */
     GHashTable     *pending;      /* PassResult* posted to the main loop, not yet delivered */
     gint            load_gen;    /* incremented on each new load; stale threads discard results */
     gboolean        is_placeholder; /* TRUE only while the placeholder is actually being shown */
@@ -229,6 +230,12 @@ post_result (DvEngine *eng, DvEnginePassCb cb, gpointer user_data, gint gen,
     r->eng        = eng;
     r->gen        = gen;
     g_mutex_lock (&eng->lock);
+    if (eng->dead) {                       /* engine already freed: nobody is listening */
+        g_mutex_unlock (&eng->lock);
+        if (texture) g_object_unref (texture);
+        g_free (r);
+        return;
+    }
     r->source_id = g_idle_add (deliver_idle, r);
     g_hash_table_add (eng->pending, r);
     g_mutex_unlock (&eng->lock);
@@ -241,7 +248,6 @@ dv_engine_new (void)
 {
     DvEngine *eng = g_new0 (DvEngine, 1);
     g_mutex_init (&eng->lock);
-    g_cond_init (&eng->loads_done);
     eng->pending         = g_hash_table_new (NULL, NULL);
     eng->cancel          = g_cancellable_new ();
     eng->placeholder_tex = NULL;   /* built on first use via dv_engine_init_placeholder */
@@ -250,14 +256,45 @@ dv_engine_new (void)
     return eng;
 }
 
+/* Cancel everything still queued for the main loop: those results point at eng.
+ * Caller holds eng->lock. */
+static void
+drop_pending_locked (DvEngine *eng)
+{
+    GHashTableIter it;
+    gpointer       key;
+    g_hash_table_iter_init (&it, eng->pending);
+    while (g_hash_table_iter_next (&it, &key, NULL)) {
+        PassResult *r = key;
+        g_source_remove (r->source_id);
+        if (r->texture) g_object_unref (r->texture);
+        g_free (r);
+    }
+    g_hash_table_remove_all (eng->pending);
+}
+
+/* Releases the engine's memory. Runs once, when it is dead and no load thread
+ * still uses it: from dv_engine_free if idle, else from the last load thread. */
+static void
+engine_destroy (DvEngine *eng)
+{
+    g_hash_table_destroy (eng->pending);
+    g_object_unref (eng->cancel);
+    g_ptr_array_free (eng->frames, TRUE);
+    g_array_free (eng->frame_delays, TRUE);
+    g_clear_object (&eng->placeholder_tex);
+    g_clear_object (&eng->audio_icon_tex);
+    g_clear_object (&eng->svg_handle);
+    g_clear_object (&eng->svg_texture);
+    g_free (eng->current_path);
+    g_mutex_clear (&eng->lock);
+    g_free (eng);
+}
+
 void
 dv_engine_free (DvEngine *eng)
 {
-    /* Stop any pending timers first -- their callbacks reference eng,
-     * and it's about to be freed below. anim_timer had no cleanup here
-     * before this change; that was a pre-existing dangling-source risk
-     * for the same reason placeholder_timer would have had one if this
-     * weren't added now. */
+    /* Stop timers first: their callbacks reference eng. */
     if (eng->anim_timer) {
         g_source_remove (eng->anim_timer);
         eng->anim_timer = 0;
@@ -268,32 +305,12 @@ dv_engine_free (DvEngine *eng)
     }
     dv_engine_cancel (eng);
     g_mutex_lock (&eng->lock);
-    while (eng->active_loads > 0)
-        g_cond_wait (&eng->loads_done, &eng->lock);
-    /* No thread can post any more. Cancel what is still queued for the main loop:
-     * those results point at eng, which is about to go. */
-    GHashTableIter it;
-    gpointer       key;
-    g_hash_table_iter_init (&it, eng->pending);
-    while (g_hash_table_iter_next (&it, &key, NULL)) {
-        PassResult *r = key;
-        g_source_remove (r->source_id);
-        if (r->texture) g_object_unref (r->texture);
-        g_free (r);
-    }
-    g_hash_table_destroy (eng->pending);
+    eng->dead = TRUE;                 /* from here post_result drops, so pending stays empty */
+    drop_pending_locked (eng);
+    gboolean idle = (eng->active_loads == 0);
     g_mutex_unlock (&eng->lock);
-    g_object_unref (eng->cancel);
-    g_ptr_array_free (eng->frames, TRUE);
-    g_array_free (eng->frame_delays, TRUE);
-    g_clear_object (&eng->placeholder_tex);
-    g_clear_object (&eng->audio_icon_tex);
-    g_clear_object (&eng->svg_handle);
-    g_clear_object (&eng->svg_texture);
-    g_free (eng->current_path);
-    g_cond_clear (&eng->loads_done);
-    g_mutex_clear (&eng->lock);
-    g_free (eng);
+    if (idle)
+        engine_destroy (eng);         /* else the last load thread does it */
 }
 
 /* ── Load entry point ───────────────────────────────────────────────────── */
@@ -1287,11 +1304,13 @@ load_thread_func (gpointer data)
     g_free (args->path);
     g_free (args);
 
-    /* Last use of eng by this thread: tell dv_engine_free it may proceed. */
+    /* Last use of eng by this thread; if the engine was freed meanwhile, we destroy it. */
     g_mutex_lock (&eng->lock);
     eng->active_loads--;
-    g_cond_broadcast (&eng->loads_done);
+    gboolean last = eng->dead && eng->active_loads == 0;
     g_mutex_unlock (&eng->lock);
+    if (last)
+        engine_destroy (eng);
     return NULL;
 }
 

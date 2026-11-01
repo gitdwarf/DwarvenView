@@ -5,7 +5,7 @@
 ## Philosophy
 
 - **What you see is what you get** -- export captures exactly what is visible in the viewport
-- **No quality compromises** -- spline36 scaling with unsharp on every export
+- **No quality compromises** -- spline64 scaling (spline36 on older ffmpeg) with unsharp on every export
 - **No surprises** -- greyed items are unavailable, active items always do what they say
 - **Small and fast** -- no Electron, no Python, no bloat. Pure C + GTK4
 
@@ -13,7 +13,7 @@
 
 DwarvenView loads images quickly via a progressive resolution ladder, lets you zoom, crop, rotate, flip, and pan -- then exports exactly what you see, at maximum quality, to any common format.
 
-- **Blade Runner style crop-and-zoom** -- middle-click drag to select a region and zoom into it. Pan around with left-drag or the arrow keys (panning covers the whole image, not just the selected region). Export just that region, scaled up with spline36.
+- **Blade Runner style crop-and-zoom** -- middle-click drag to select a region and zoom into it. Pan around with left-drag or the arrow keys (panning covers the whole image, not just the selected region). Export just that region, scaled up with spline64 (spline36 on older ffmpeg).
 - **Mega-image support** -- images that exceed libavcodec's stride limit are automatically decoded via GdkPixbuf fallback. No size limit in practice.
 - **Progressive loading** -- placeholder shows immediately, image builds up from low-res to full-res in background. No UI freeze.
 - **Audio and video** -- open one directly and DwarvenView shows it: the cover art of an mp3, flac, m4a, mka, wma, ogg or opus; one frame of a video from about 10% in, as thumbnailers do; or your icon theme's music icon for audio with no cover. Nothing is played or read through, so a large file opens at once. Only gif, apng and webp animate, each at the speed the file asks for. Next, previous and Open take images only, unless you turn on **Also browse audio and video files** in Preferences. Archives and documents (zip, cbz, rar, 7z, tar, PDF) are never opened as pictures, even when they hold a film.
@@ -37,10 +37,10 @@ DwarvenView loads images quickly via a progressive resolution ladder, lets you z
 When you zoom in and export, DwarvenView uses:
 
 ```
-zscale=W:H:filter=spline36:dither=error_diffusion,unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=0.8
+zscale=W:H:filter=spline64:dither=error_diffusion,unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=0.8
 ```
 
-spline36 is the highest-quality resampling filter available in ffmpeg/zscale. The unsharp pass restores detail lost during upscaling. This is the same quality tier used in professional video production pipelines.
+spline64 is the highest-quality resampling filter in zscale. DwarvenView asks your ffmpeg once whether it accepts it and falls back to spline36 (the same string with `filter=spline36`) when it does not. The unsharp pass restores detail lost during upscaling. This is the same quality tier used in professional video production pipelines.
 
 ## Installation
 
@@ -152,7 +152,7 @@ dwarvenview ~/Photos/          # open a folder
 Middle-click and drag a rectangle over any part of the image. DwarvenView zooms into that exact region. You can then:
 
 - Pan around with left-drag or the arrow keys -- panning follows the whole image, not just the selected region
-- Export -- the output is exactly what is visible, scaled up with spline36
+- Export -- the output is exactly what is visible, scaled up with spline64 (spline36 on older ffmpeg)
 - Reset zoom (Ctrl+0) to return to fit-to-window
 
 This is the "Enhance!" workflow from the film -- zoom into a detail of an image, export it at full quality.

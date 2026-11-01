@@ -1119,7 +1119,7 @@ on_help (GSimpleAction *a, GVariant *p, gpointer d)
         "  Right-click > Wallpaper  Set as desktop wallpaper\n"
         "\n"
         "  Exports capture exactly what is visible in the viewport.\n"
-        "  Scaling uses spline36 + unsharp for maximum quality.\n"
+        "  Scaling uses spline64 (spline36 if your ffmpeg lacks it) + unsharp.\n"
         "\n"
         "FULLSCREEN\n"
         "  F11 or Escape            Toggle / leave fullscreen\n"

@@ -386,6 +386,33 @@ export_svg (const char           *source_path,
 
 /* ── Raster export ───────────────────────────────────────────────────────── */
 
+/* The zscale resampling filter for scaled exports: spline64 when this ffmpeg's zscale
+ * accepts it, else spline36. Asked of ffmpeg itself on one tiny synthetic frame (a zscale
+ * that does not know a filter name exits non-zero), not read from a version number, so it
+ * follows whatever build is installed. Probed once, on first use. */
+static const char *
+resize_filter_name (void)
+{
+    static gsize        once = 0;
+    static const char  *name = "spline36";
+
+    if (g_once_init_enter (&once)) {
+        char *argv[] = { "ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
+                         "-f", "lavfi", "-i", "color=c=gray:s=64x36,format=yuv420p10le",
+                         "-frames:v", "1",
+                         "-vf", "zscale=w=32:h=18:filter=spline64",
+                         "-f", "null", "-", NULL };
+        gint status = 0;
+        if (g_spawn_sync (NULL, argv, NULL, G_SPAWN_SEARCH_PATH |
+                          G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                          NULL, NULL, NULL, NULL, &status, NULL)
+            && g_spawn_check_wait_status (status, NULL))
+            name = "spline64";
+        g_once_init_leave (&once, 1);
+    }
+    return name;
+}
+
 /*
  * Build the ffmpeg scale filter string for the current viewport.
  * Returns NULL if no scaling needed (native res export).
@@ -426,12 +453,12 @@ build_transform_filter (const DvViewport *vp, int native_w, int native_h)
         int out_h = vp->widget_h;
         if (out_w > 0 && out_h > 0 && (iw != out_w || ih != out_h)) {
             if (f->len > 0) g_string_append_c (f, ',');
-            /* zscale with spline36 -- highest quality resampling.
-             * unsharp restores detail lost in upscaling. */
+            /* zscale with spline64 (spline36 where unavailable) -- highest quality
+             * resampling. unsharp restores detail lost in upscaling. */
             g_string_append_printf (f,
-                "zscale=%d:%d:filter=spline36:dither=error_diffusion,"
+                "zscale=%d:%d:filter=%s:dither=error_diffusion,"
                 "unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=0.8",
-                out_w, out_h);
+                out_w, out_h, resize_filter_name ());
         }
     }
 

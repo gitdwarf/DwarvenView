@@ -1,6 +1,6 @@
 /*
  * Dwarven4GTK3Restore.h
- * Version: 1.1.0
+ * Version: 1.2.1
  *
  * Single-header library that restores GTK3 behaviours removed or deprecated
  * in GTK4, by reading the [X-DwarvenSuite] section of the standard GTK4
@@ -18,9 +18,15 @@
  *
  *      #include "dwarven4gtk3restore.h"
  *
- * 4. After gtk_application_run() returns (or in your activate handler):
+ * 4. Once GTK is initialised (it needs the default display): in your
+ *    GtkApplication "startup" or "activate" handler, or right after
+ *    gtk_init(). NOT before GTK is initialised, and not after
+ *    gtk_application_run() returns (the windows are gone by then):
  *
  *      dwarven4gtk3restore_init ();
+ *
+ *    The baseline menubar/popover spacing is applied even when
+ *    settings.ini does not exist.
  *
  * 5. For live updates when the user changes their theme:
  *
@@ -30,10 +36,12 @@
  * ---------------------------------------------
  * gtk-toolbar-style      integer   0=icons+text 1=text 2=icons 3=both 4=icons-only
  * gtk-toolbar-icon-size  integer   1=small 2=medium 3=large
- * gtk-button-images      boolean   true/false -- show icons in buttons
- * gtk-menu-images        boolean   true/false -- show icons in menu items
- * gtk-theme-name         string    widget theme name (set by DwarvenThemer4GTK)
- * dark-mode              boolean   true/false -- dark theme preference
+ * gtk-button-images      boolean   true/false (or 1/0) -- show icons in buttons
+ * gtk-menu-images        boolean   true/false (or 1/0) -- show icons in menu items
+ *
+ * These are the GTK3 settings GTK4 removed, and nothing else. The theme name
+ * and dark preference are NOT read from here (1.2.0): GTK4 reads those itself
+ * from [Settings] in the same file, which is where they belong.
  *
  * STANDARDS COMPLIANCE
  * --------------------
@@ -65,9 +73,11 @@ extern "C" {
 /* ── Public API ─────────────────────────────────────────────────────────── */
 
 /*
- * Read [X-DwarvenSuite] from ~/.config/gtk-4.0/settings.ini and apply
- * any recognised keys. Safe to call multiple times (re-reads and re-applies).
- * Returns TRUE if the section was found and at least one key applied.
+ * Apply the baseline menubar/popover spacing, then read [X-DwarvenSuite]
+ * from ~/.config/gtk-4.0/settings.ini and apply any recognised keys.
+ * Safe to call multiple times (re-reads and re-applies).
+ * Needs GTK initialised: without a default display it warns and returns
+ * FALSE. Returns TRUE if the section was found and at least one key applied.
  */
 gboolean dwarven4gtk3restore_init (void);
 
@@ -238,11 +248,45 @@ d4g_apply_toolbar_style (int style)
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
+/*
+ * Baseline menubar/popover spacing. GtkPopoverMenuBar in GTK4 strips all
+ * GTK2/3 menu spacing by default. Applied once, whatever settings.ini holds
+ * (or whether it exists at all).
+ */
+static void
+d4g_apply_baseline_css (void)
+{
+    static GtkCssProvider *base_prov = NULL;
+    if (base_prov) return;
+
+    base_prov = gtk_css_provider_new ();
+    gtk_css_provider_load_from_string (base_prov,
+        "menubar > item { padding: 2px 8px; }\n"
+        "menubar > item:hover { padding: 2px 8px; }\n"
+        ".menubar > button { padding: 2px 8px; min-height: 0; }\n"
+        "popover.menu contents { padding: 4px 2px; }\n"
+        "popover.menu modelbutton { padding: 4px 16px; min-height: 0; }\n"
+        "popover.menu modelbutton label { padding: 0 4px; }\n"
+        "popover.menu separator { margin: 2px 8px; }\n");
+    gtk_style_context_add_provider_for_display (
+        gdk_display_get_default (),
+        GTK_STYLE_PROVIDER (base_prov),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
+
 /* ── Core read + apply ──────────────────────────────────────────────────── */
 
 gboolean
 dwarven4gtk3restore_init (void)
 {
+    if (!gdk_display_get_default ()) {
+        g_warning ("Dwarven4GTK3Restore: init called before GTK was "
+                   "initialised (no default display); nothing applied");
+        return FALSE;
+    }
+
+    d4g_apply_baseline_css ();
+
     char     *path = d4g_settings_path ();
     GKeyFile *kf   = g_key_file_new ();
     GError   *err  = NULL;
@@ -255,27 +299,6 @@ dwarven4gtk3restore_init (void)
         return FALSE;
     }
     g_free (path);
-
-    /* Apply baseline menubar/popover spacing regardless of section presence.
-     * GtkPopoverMenuBar in GTK4 strips all GTK2/3 menu spacing by default. */
-    {
-        static GtkCssProvider *base_prov = NULL;
-        if (!base_prov) {
-            base_prov = gtk_css_provider_new ();
-            gtk_css_provider_load_from_string (base_prov,
-                "menubar > item { padding: 2px 8px; }\n"
-                "menubar > item:hover { padding: 2px 8px; }\n"
-                ".menubar > button { padding: 2px 8px; min-height: 0; }\n"
-                "popover.menu contents { padding: 4px 2px; }\n"
-                "popover.menu modelbutton { padding: 4px 16px; min-height: 0; }\n"
-                "popover.menu modelbutton label { padding: 0 4px; }\n"
-                "popover.menu separator { margin: 2px 8px; }\n");
-            gtk_style_context_add_provider_for_display (
-                gdk_display_get_default (),
-                GTK_STYLE_PROVIDER (base_prov),
-                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-        }
-    }
 
     if (!g_key_file_has_group (kf, D4G_SECTION)) {
         g_key_file_free (kf);
@@ -310,29 +333,6 @@ dwarven4gtk3restore_init (void)
         gboolean v = g_key_file_get_boolean (kf, D4G_SECTION,
                          "gtk-menu-images", NULL);
         d4g_apply_menu_images (v);
-    }
-
-    /* gtk-theme-name -- written by DwarvenThemer4GTK for live theme switching */
-    if (g_key_file_has_key (kf, D4G_SECTION, "gtk-theme-name", NULL)) {
-        char *theme = g_key_file_get_string (kf, D4G_SECTION,
-                          "gtk-theme-name", NULL);
-        if (theme && *theme) {
-            GtkSettings *settings = gtk_settings_get_default ();
-            if (settings)
-                g_object_set (settings, "gtk-theme-name", theme, NULL);
-        }
-        g_free (theme);
-    }
-
-    /* dark-mode -- gtk-application-prefer-dark-theme */
-    if (g_key_file_has_key (kf, D4G_SECTION, "dark-mode", NULL)) {
-        char *dm = g_key_file_get_string (kf, D4G_SECTION, "dark-mode", NULL);
-        gboolean dark = dm && (g_strcmp0 (dm, "true") == 0);
-        GtkSettings *settings = gtk_settings_get_default ();
-        if (settings)
-            g_object_set (settings, "gtk-application-prefer-dark-theme",
-                          dark, NULL);
-        g_free (dm);
     }
 
     g_key_file_free (kf);

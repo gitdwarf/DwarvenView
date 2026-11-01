@@ -2,6 +2,19 @@
 
 All notable changes to DwarvenView. Newest first. Dates are YYYY-MM-DD.
 
+## 0.5.61 - 2026-10-30
+### Changed
+- Scaled exports use the zscale spline64 filter when your ffmpeg accepts it, and fall back to spline36 when it does not (or ffmpeg is missing). DwarvenView asks ffmpeg itself, once, on a tiny test frame, rather than reading a version number. ffmpeg 6.1 and 7.0 both reject spline64 today, so they keep spline36; output on them is unchanged.
+- Help and README text updated to match.
+
+## 0.5.60 - 2026-10-30
+### Changed
+- dwarven4gtk3restore.h updated from 1.1.0 to 1.2.1. The menu spacing now applies even without a settings.ini, and the header warns instead of misbehaving if called before GTK starts. DwarvenView already calls it after GTK is up, so nothing else changed.
+
+## 0.5.59 - 2026-10-30
+### Fixed
+- Closing the window (close button, Esc, Ctrl+Q, Alt+F4) while a big image was still loading waited for the load to finish; with a 243 MB PNG that was 17 seconds. It now closes at once (under a second). Switching to another file during a load is unchanged.
+
 ## 0.5.58 - 2026-10-15
 ### Added
 - This changelog. It is installed with the README and LICENSE in the SlackBuild package.
