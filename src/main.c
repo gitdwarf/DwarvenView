@@ -612,6 +612,19 @@ add_pref_page (GtkWidget *notebook, const char *title)
     return page;
 }
 
+/* A short note under a preference. It does not wrap: its lines are broken by hand, so its
+ * size never depends on the window width. (A wrapping label's height depends on its width;
+ * inside this fixed-width window newer GTK warned that its width and height requests
+ * disagreed.) */
+static GtkWidget *
+new_note_label (const char *text, gboolean dim)
+{
+    GtkWidget *lbl = gtk_label_new (text);
+    gtk_widget_set_halign (lbl, GTK_ALIGN_START);
+    if (dim) gtk_widget_add_css_class (lbl, "dim-label");
+    return lbl;
+}
+
 static void
 show_prefs_dialog (void)
 {
@@ -675,10 +688,8 @@ show_prefs_dialog (void)
     gtk_widget_set_margin_end    (save_box, 8);
 
     /* Top label: says what this section is for */
-    GtkWidget *save_top_lbl = gtk_label_new (
-        "Used when the source file cannot be saved alongside the original.");
-    gtk_label_set_wrap (GTK_LABEL (save_top_lbl), TRUE);
-    gtk_widget_set_halign (save_top_lbl, GTK_ALIGN_START);
+    GtkWidget *save_top_lbl = new_note_label (
+        "Used when the source file cannot be saved\nalongside the original.", FALSE);
 
     /* Entry + Browse button row */
     GtkWidget *entry_row  = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
@@ -697,11 +708,8 @@ show_prefs_dialog (void)
     gtk_box_append (GTK_BOX (entry_row), browse_btn);
 
     /* Fallback note below the entry */
-    GtkWidget *save_lbl = gtk_label_new (
-        "Falls back to ~/Pictures, then $HOME, if this path is also unsuitable.");
-    gtk_label_set_wrap (GTK_LABEL (save_lbl), TRUE);
-    gtk_widget_set_halign (save_lbl, GTK_ALIGN_START);
-    gtk_widget_add_css_class (save_lbl, "dim-label");
+    GtkWidget *save_lbl = new_note_label (
+        "Falls back to ~/Pictures, then $HOME,\nif this path is also unsuitable.", TRUE);
 
     gtk_box_append (GTK_BOX (save_box), save_top_lbl);
     gtk_box_append (GTK_BOX (save_box), entry_row);
@@ -725,12 +733,9 @@ show_prefs_dialog (void)
     else
         gtk_editable_set_text (GTK_EDITABLE (ss_entry), "3");
 
-    GtkWidget *ss_lbl = gtk_label_new (
-        "Seconds per image. Use fractions for fast slideshow:\n"
-        "1/30 = 30fps,  1/60 = 60fps,  0.5 = 2fps,  100 = 100 sec/image");
-    gtk_label_set_wrap (GTK_LABEL (ss_lbl), TRUE);
-    gtk_widget_set_halign (ss_lbl, GTK_ALIGN_START);
-    gtk_widget_add_css_class (ss_lbl, "dim-label");
+    GtkWidget *ss_lbl = new_note_label (
+        "Seconds per image. Use fractions for\nfast slideshow:\n"
+        "1/30 = 30fps,  1/60 = 60fps,\n0.5 = 2fps,  100 = 100 sec/image", TRUE);
 
     gtk_box_append (GTK_BOX (ss_box), ss_entry);
     gtk_box_append (GTK_BOX (ss_box), ss_lbl);

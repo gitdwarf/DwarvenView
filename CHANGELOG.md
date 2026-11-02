@@ -2,6 +2,13 @@
 
 All notable changes to DwarvenView. Newest first. Dates are YYYY-MM-DD.
 
+## 0.5.62 - 2026-11-02
+### Fixed
+- Opening Preferences could print a GTK warning ("Widget reports min width ... but min height ...") on newer GTK. The three explanatory notes in that window no longer wrap; their lines are broken by hand, so the window no longer contains any width-dependent sizing. The window size is unchanged.
+### Changed
+- README: the Export line now says what really happens. Any image, SVG included, converts to PNG, JPEG, WebP, GIF, JPEG XL, AVIF, TIFF or BMP; SVG exports as SVG only from an SVG source. It previously read as if SVG could only export to SVG.
+- README, meson error message and tests/README.md point to the new DwarvenView-TestSuite repository.
+
 ## 0.5.61 - 2026-10-30
 ### Changed
 - Scaled exports use the zscale spline64 filter when your ffmpeg accepts it, and fall back to spline36 when it does not (or ffmpeg is missing). DwarvenView asks ffmpeg itself, once, on a tiny test frame, rather than reading a version number. ffmpeg 6.1 and 7.0 both reject spline64 today, so they keep spline36; output on them is unchanged.

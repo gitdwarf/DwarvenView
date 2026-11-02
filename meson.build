@@ -1,9 +1,9 @@
 project('dwarvenview', 'c',
-  version : '0.5.61',
+  version : '0.5.62',
   default_options : ['warning_level=2', 'c_std=c11'])
 
 # Bumped with the version above; used only by the AppStream release entry.
-release_date = '2026-10-30'
+release_date = '2026-11-02'
 
 conf = configuration_data()
 conf.set_quoted('PACKAGE_VERSION', meson.project_version())
@@ -22,10 +22,10 @@ executable('dwarvenview',
 
 subdir('data')
 
-# The tests ship as a separate archive. Unpack it into this directory first.
+# The tests are a separate repository (gitdwarf/DwarvenView-TestSuite) and archive. Put them in tests/ first.
 if get_option('tests')
   if not import('fs').is_dir('tests')
-    error('-Dtests=true needs the test archive: unpack dwarvenview-tests-' + meson.project_version() + '.zip into the source directory.')
+    error('-Dtests=true needs the test suite in tests/: git clone https://github.com/gitdwarf/DwarvenView-TestSuite.git tests (or unpack dwarvenview-tests-' + meson.project_version() + '.zip into this directory).')
   endif
   subdir('tests')
 endif

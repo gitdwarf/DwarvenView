@@ -22,7 +22,7 @@ DwarvenView loads images quickly via a progressive resolution ladder, lets you z
 ## Features
 
 - **Formats** -- PNG, JPEG, WebP, BMP, TIFF, GIF, SVG, XCursor, and anything ffmpeg can decode
-- **Export** -- Convert to PNG/JPEG/WebP/TIFF/BMP/SVG (SVG-to-SVG only); Set as wallpaper; Send to any XDG-registered image app
+- **Export** -- Convert any image, SVG included, to PNG, JPEG, WebP, GIF, JPEG XL, AVIF, TIFF or BMP. An SVG can also be exported as an SVG (a vector crop of the visible area); other images cannot be converted to SVG. Set as wallpaper; Send to any XDG-registered image app
 - **Transforms** -- Rotate 90/180/270, flip horizontal/vertical, full zoom history with undo
 - **Slideshow** -- configurable interval (accepts fractions and expressions like `1/30`)
 - **Drag and drop** -- drop an image or a folder onto the window to open it
@@ -47,7 +47,7 @@ spline64 is the highest-quality resampling filter in zscale. DwarvenView asks yo
 **From source (any distro):**
 
 ```bash
-git clone https://github.com/gitdwarf/dwarvenview.git
+git clone https://github.com/gitdwarf/DwarvenView.git
 cd dwarvenview
 make
 sudo make install
@@ -168,14 +168,20 @@ If DwarvenView crashes or fails on a particular image, turn on the debug log: He
 
 ## Tests
 
-The tests are not part of this source archive, since most people never need them. They come as a separate download, `dwarvenview-tests-VERSION.zip`. Unpack it from the directory that holds the source folder, so that it adds a `tests/` directory to the source, then:
+The tests are not part of this source archive, since most people never need them. They live in their own repository, [DwarvenView-TestSuite](https://github.com/gitdwarf/DwarvenView-TestSuite), and also come as a separate download, `dwarvenview-tests-VERSION.zip`. Put them in a `tests/` directory inside the source, either by cloning the repository there:
+
+```bash
+git clone https://github.com/gitdwarf/DwarvenView-TestSuite.git tests
+```
+
+or by unpacking the zip from the directory that holds the source folder. Then:
 
 ```bash
 meson setup build -Dtests=true
 meson test -C build --print-errorlogs
 ```
 
-`tests/README.md` inside the archive lists what each test covers and what it needs.
+`tests/README.md` lists what each test covers and what it needs.
 
 ## Directory layout
 
@@ -208,7 +214,7 @@ dwarvenview/
   slack/                   Slackware SlackBuild and slack-desc
   .src2pkg                 src2pkg build settings
   meson.build              Top-level build definition
-  meson_options.txt        Build options (-Dtests, for the separate test archive)
+  meson_options.txt        Build options (-Dtests, for the separate test suite)
   configure                Autoconf-style wrapper around meson setup
   Makefile                 Thin wrapper for make/make install
   build.sh                 Convenience build script (see Installation)
