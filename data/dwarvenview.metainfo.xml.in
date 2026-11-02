@@ -13,13 +13,14 @@
     <ul>
       <li>Select a region and zoom into it, then export just that region</li>
       <li>Opens PNG, JPEG, WebP, BMP, TIFF, GIF, SVG, XCursor and anything ffmpeg can decode</li>
-      <li>Converts to PNG, JPEG, WebP, TIFF, BMP and SVG, and sets the wallpaper</li>
+      <li>Converts to PNG, JPEG, WebP, GIF, JPEG XL, AVIF, TIFF and BMP (and SVG to SVG), and sets the wallpaper</li>
       <li>Slideshow, fullscreen, drag and drop, and a file properties window</li>
+      <li>Shows the cover art of audio and one frame of a video, without playing it</li>
     </ul>
   </description>
   <launchable type="desktop-id">dwarvenview.desktop</launchable>
-  <url type="homepage">https://github.com/gitdwarf/dwarvenview</url>
-  <url type="bugtracker">https://github.com/gitdwarf/dwarvenview/issues</url>
+  <url type="homepage">https://github.com/gitdwarf/DwarvenView</url>
+  <url type="bugtracker">https://github.com/gitdwarf/DwarvenView/issues</url>
   <developer id="io.github.gitdwarf">
     <name>thedwarf</name>
   </developer>

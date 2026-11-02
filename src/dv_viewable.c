@@ -25,9 +25,9 @@ has_image_signature (const char *path)
     if (magic[0]==0xff && magic[1]==0xd8) return TRUE;
     /* GIF */
     if (memcmp (magic, "GIF8", 4) == 0) return TRUE;
-    /* WebP (RIFF....WEBP) -- needs 8 bytes */
+    /* WebP: RIFF, a 4 byte size, then WEBP at offset 8 -- needs 12 bytes */
     if (memcmp (magic, "RIFF", 4) == 0 &&
-        memcmp (magic + 4, "WEBP", 4) == 0) return TRUE;
+        memcmp (magic + 8, "WEBP", 4) == 0) return TRUE;
     /* BMP */
     if (magic[0]=='B' && magic[1]=='M') return TRUE;
     /* TIFF LE/BE */

@@ -2,6 +2,12 @@
 
 All notable changes to DwarvenView. Newest first. Dates are YYYY-MM-DD.
 
+## 0.5.63 - 2026-11-02
+### Fixed
+- Next and previous skipped WebP files (still and animated): they could be opened directly but were never browsed to. The file check looked for the WebP marker four bytes too early. Fixed.
+### Changed
+- AppStream description lists the real export formats and the audio and video cover display; its URLs use the repository's capitalised name.
+
 ## 0.5.62 - 2026-11-02
 ### Fixed
 - Opening Preferences could print a GTK warning ("Widget reports min width ... but min height ...") on newer GTK. The three explanatory notes in that window no longer wrap; their lines are broken by hand, so the window no longer contains any width-dependent sizing. The window size is unchanged.

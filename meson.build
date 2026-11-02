@@ -1,5 +1,5 @@
 project('dwarvenview', 'c',
-  version : '0.5.62',
+  version : '0.5.63',
   default_options : ['warning_level=2', 'c_std=c11'])
 
 # Bumped with the version above; used only by the AppStream release entry.
