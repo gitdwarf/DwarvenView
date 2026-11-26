@@ -17,7 +17,26 @@ DwarvenView loads images quickly via a progressive resolution ladder, lets you z
 - **Mega-image support** -- images that exceed libavcodec's stride limit are automatically decoded via GdkPixbuf fallback. No size limit in practice.
 - **Progressive loading** -- placeholder shows immediately, image builds up from low-res to full-res in background. No UI freeze.
 - **Audio and video** -- open one directly and DwarvenView shows it: the cover art of an mp3, flac, m4a, mka, wma, ogg or opus; one frame of a video from about 10% in, as thumbnailers do; or your icon theme's music icon for audio with no cover. Nothing is played or read through, so a large file opens at once. Only gif, apng and webp animate, each at the speed the file asks for. Next, previous and Open take images only, unless you turn on **Also browse audio and video files** in Preferences. Archives and documents (zip, cbz, rar, 7z, tar, PDF) are never opened as pictures, even when they hold a film.
+- **Damaged and recovered files** -- a picture that libavcodec cannot decode is read as far as gdk-pixbuf can take it, and shown with a notice over it: "This file appears to be corrupted. Showing what could be read." A cut-off JPEG shows the part that survived, the rest grey. A PNG or SVG followed by padding or junk, typical of recovered files, is trimmed to the real image, and a PNG with gigabytes of junk after it opens at once instead of reading all of it. Limit: a truncated JPEG that libavcodec itself decodes in part is shown without the notice, because libavcodec does not report the damage.
 - **Window-resize aware** -- image recentres and rescales to fit when you resize the window.
+
+## Screenshots
+
+The main window, with a photo open:
+<img width="1024" height="768" alt="main" src="https://github.com/user-attachments/assets/3b297352-716e-495f-a9c9-52bc92dac979" />
+
+Blade Runner style crop-and-zoom: middle-drag to select a region, then zoom into it.
+<img width="1024" height="768" alt="crop-select" src="https://github.com/user-attachments/assets/995d89c9-6be4-42b7-9044-a660d984d6a4" />
+<img width="1024" height="768" alt="crop-zoomed" src="https://github.com/user-attachments/assets/237fb010-c029-4f7b-9a6e-0a146ab991d0" />
+
+Export, properties and preferences:
+<img width="1024" height="768" alt="export-menu" src="https://github.com/user-attachments/assets/d29e974b-d7a4-457b-86de-ee8359876af8" />
+<img width="620" height="580" alt="properties" src="https://github.com/user-attachments/assets/c82b5837-6a45-48ee-8eed-72e537e40334" />
+<img width="440" height="418" alt="preferences" src="https://github.com/user-attachments/assets/a203aac0-8330-4162-bde1-be86c6870c3d" />
+
+A damaged JPEG: what survived, the rest grey, and a notice. And a PNG followed by padding (a recovered file), shown in full with the same notice:
+<img width="1024" height="768" alt="corrupt-jpeg" src="https://github.com/user-attachments/assets/a5a05eeb-f410-433a-8d31-e7e4c82b7448" />
+<img width="1024" height="768" alt="corrupt-png" src="https://github.com/user-attachments/assets/e9798b72-554f-44d6-9032-5d89fc99a547" />
 
 ## Features
 
@@ -200,6 +219,8 @@ dwarvenview/
     dv_viewable.c/.h       Which files next, previous and Open stop on (images, or audio and video too)
     dv_themeicon.c/.h      A named icon from the current icon theme, as a texture
     dv_webp_anim.c/.h      Animated WebP through libwebp's animation decoder
+    dv_svg_open.c/.h       Opens SVGs, including recovered ones: NUL padding and junk after the closing tag, context-fill icons
+    dv_png_extent.c/.h     Finds where a PNG really ends, by walking chunk headers only
     dv_surface_tex.c/.h    Cairo surface to GdkTexture (shared by the engine and dv_themeicon)
     dv_debug.c/.h          Optional crash-durable debug log
     dv_icon.h              Embedded SVG icon, registered with the icon theme at startup
