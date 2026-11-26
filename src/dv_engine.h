@@ -50,6 +50,8 @@ gboolean    dv_engine_is_svg       (DvEngine *eng);
 gboolean    dv_engine_is_hdr       (DvEngine *eng);
 gboolean    dv_engine_is_placeholder  (DvEngine *eng);
 gboolean    dv_engine_is_failed       (DvEngine *eng);
+/* TRUE when the picture shown is what could be read from a corrupt file */
+gboolean    dv_engine_is_damaged      (DvEngine *eng);
 
 /* Milliseconds animation frame idx stays up, or 0 if there is no such frame. */
 guint       dv_engine_frame_delay_ms  (DvEngine *eng, guint idx);

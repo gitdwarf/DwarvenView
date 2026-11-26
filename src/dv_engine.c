@@ -4,6 +4,9 @@
 #include "dv_surface_tex.h"
 #include "dv_webp_anim.h"
 #include "dv_viewable.h"
+#include "dv_svg_open.h"
+#include "dv_png_extent.h"
+#include <math.h>
 
 #include <glib.h>
 #include <glib/gstdio.h>
@@ -32,7 +35,7 @@
 /*
  * Read image dimensions directly from file headers, bypassing libavcodec.
  * Returns TRUE if dimensions were read, FALSE if format not recognised.
- * Supports PNG (IHDR at fixed offset) and JPEG (SOF marker scan).
+ * PNG only (IHDR at a fixed offset); other formats are sized by read_image_dims_pixbuf.
  */
 static gboolean
 read_image_dims_fast (const char *path, int *out_w, int *out_h)
@@ -62,6 +65,16 @@ read_image_dims_fast (const char *path, int *out_w, int *out_h)
     return FALSE;
 }
 
+/* Size from the header of any format gdk-pixbuf knows (JPEG, GIF, TIFF, ...). It reads the file's
+ * first bytes only, so it works on a truncated file when the header survives. */
+static gboolean
+read_image_dims_pixbuf (const char *path, int *out_w, int *out_h)
+{
+    gboolean ok = gdk_pixbuf_get_file_info (path, out_w, out_h) != NULL && *out_w > 0 && *out_h > 0;
+    dv_debug_log ("read_image_dims_pixbuf: %s %dx%d", ok ? "header says" : "no size from", ok ? *out_w : 0, ok ? *out_h : 0);
+    return ok;
+}
+
 
 /* ── ffmpeg CLI fallback for oversized images ───────────────────────────── */
 
@@ -82,6 +95,78 @@ av_max_decode_dim (void)
     }
     cached = 8192;
     return cached;
+}
+
+/* A pixbuf as a texture. Takes the reference. RGBA is forced: libpng may give RGB without alpha. */
+static GdkTexture *
+pixbuf_to_texture (GdkPixbuf *pixbuf)
+{
+    GdkPixbuf *rgba = pixbuf;
+    if (gdk_pixbuf_get_n_channels (pixbuf) != 4 ||
+        !gdk_pixbuf_get_has_alpha (pixbuf)) {
+        rgba = gdk_pixbuf_add_alpha (pixbuf, FALSE, 0, 0, 0);
+        g_object_unref (pixbuf);
+    }
+
+    int    w      = gdk_pixbuf_get_width  (rgba);
+    int    h      = gdk_pixbuf_get_height (rgba);
+    int    stride = gdk_pixbuf_get_rowstride (rgba);
+    guchar *pixels = gdk_pixbuf_get_pixels (rgba);
+
+    GBytes     *bytes = g_bytes_new (pixels, (gsize)(h * stride));
+    dv_debug_log ("pixbuf_to_texture: gdk_memory_texture_new %dx%d stride=%d, starting", w, h, stride);
+    GdkTexture *tex   = gdk_memory_texture_new (w, h,
+                            GDK_MEMORY_R8G8B8A8, bytes, (gsize) stride);
+    dv_debug_log ("pixbuf_to_texture: gdk_memory_texture_new returned");
+    g_bytes_unref (bytes);
+    g_object_unref (rgba);
+    return tex;
+}
+
+/* Scale a loader's picture to fit max_w x max_h, never up, as soon as its size is known. */
+static void
+partial_size_prepared (GdkPixbufLoader *l, int w, int h, gpointer data)
+{
+    const int *box = data;
+    double s = fmin ((double) box[0] / w, (double) box[1] / h);
+    if (s < 1.0)
+        gdk_pixbuf_loader_set_size (l, MAX (1, (int) (w * s + 0.5)), MAX (1, (int) (h * s + 0.5)));
+}
+
+/* Whatever gdk-pixbuf can decode of a damaged file. The whole-file loader throws everything away on
+ * the first error; the incremental loader keeps the rows decoded before it (the rest stays grey).
+ * max_bytes > 0 feeds only the first max_bytes of the file (a PNG followed by gigabytes of junk).
+ * Returns NULL when nothing at all could be read. */
+static GdkPixbuf *
+load_pixbuf_partial (const char *path, int max_w, int max_h, goffset max_bytes, GCancellable *cancel)
+{
+    FILE *f = fopen (path, "rb");
+    if (!f) return NULL;
+    int box[2] = { max_w, max_h };
+    GdkPixbufLoader *l = gdk_pixbuf_loader_new ();
+    g_signal_connect (l, "size-prepared", G_CALLBACK (partial_size_prepared), box);
+
+    guchar   buf[65536];
+    size_t   n;
+    gsize    fed = 0;
+    GError  *err = NULL;
+    while (!g_cancellable_is_cancelled (cancel) && (max_bytes <= 0 || (goffset) fed < max_bytes)) {
+        size_t want = sizeof buf;
+        if (max_bytes > 0 && (goffset) (max_bytes - (goffset) fed) < (goffset) want)
+            want = (size_t) (max_bytes - (goffset) fed);
+        if ((n = fread (buf, 1, want, f)) == 0) break;
+        if (!gdk_pixbuf_loader_write (l, buf, n, &err)) break;
+        fed += n;
+    }
+    fclose (f);
+    dv_debug_log ("load_pixbuf_partial: fed %" G_GSIZE_FORMAT " bytes%s%s", fed, err ? ", stopped: " : "", err ? err->message : "");
+    g_clear_error (&err);
+    gdk_pixbuf_loader_close (l, NULL);              /* an error here is the damage we are salvaging */
+
+    GdkPixbuf *pb = gdk_pixbuf_loader_get_pixbuf (l);
+    if (pb) g_object_ref (pb);
+    g_object_unref (l);
+    return pb;
 }
 
 /*
@@ -106,27 +191,34 @@ decode_via_ffmpeg_pipe (const char *path, int out_w, int out_h)
         return NULL;
     }
 
-    /* Ensure RGBA -- libpng may give RGB without alpha */
-    GdkPixbuf *rgba = pixbuf;
-    if (gdk_pixbuf_get_n_channels (pixbuf) != 4 ||
-        !gdk_pixbuf_get_has_alpha (pixbuf)) {
-        rgba = gdk_pixbuf_add_alpha (pixbuf, FALSE, 0, 0, 0);
-        g_object_unref (pixbuf);
-    }
+    return pixbuf_to_texture (pixbuf);
+}
 
-    int    w      = gdk_pixbuf_get_width  (rgba);
-    int    h      = gdk_pixbuf_get_height (rgba);
-    int    stride = gdk_pixbuf_get_rowstride (rgba);
-    guchar *pixels = gdk_pixbuf_get_pixels (rgba);
+/* Lets a cancelled load stop inside libav. Without it a stale load keeps reading to the end of the
+ * file, and on a multi-gigabyte file of junk that is minutes and gigabytes of memory per load. */
+static int
+load_interrupt (void *opaque)
+{
+    return g_cancellable_is_cancelled (G_CANCELLABLE (opaque));
+}
 
-    GBytes     *bytes = g_bytes_new (pixels, (gsize)(h * stride));
-    dv_debug_log ("decode_via_ffmpeg_pipe: gdk_memory_texture_new %dx%d stride=%d, starting", w, h, stride);
-    GdkTexture *tex   = gdk_memory_texture_new (w, h,
-                            GDK_MEMORY_R8G8B8A8, bytes, (gsize) stride);
-    dv_debug_log ("decode_via_ffmpeg_pipe: gdk_memory_texture_new returned");
-    g_bytes_unref (bytes);
-    g_object_unref (rgba);
-    return tex;
+/* avformat_open_input with the cancel hook installed. Same contract: ctx is freed and NULLed on failure. */
+static int
+open_input_cancellable (AVFormatContext **ctx, const char *path, GCancellable *cancel)
+{
+    *ctx = avformat_alloc_context ();
+    if (!*ctx) return AVERROR (ENOMEM);
+    (*ctx)->interrupt_callback.callback = load_interrupt;
+    (*ctx)->interrupt_callback.opaque   = cancel;
+    return avformat_open_input (ctx, path, NULL, NULL);
+}
+
+/* The readable part of a damaged file as a texture, or NULL. */
+static GdkTexture *
+decode_damaged_file (const char *path, int max_w, int max_h, goffset max_bytes, GCancellable *cancel)
+{
+    GdkPixbuf *pb = load_pixbuf_partial (path, max_w, max_h, max_bytes, cancel);
+    return pb ? pixbuf_to_texture (pb) : NULL;
 }
 
 
@@ -151,6 +243,7 @@ typedef struct {
     int             native_h;
     gboolean        is_final;
     gboolean        failed;   /* explicit: texture == NULL alone means nothing (SVG sends none) */
+    gboolean        damaged;  /* the picture is what could be read from a corrupt file */
     DvEnginePassCb  cb;
     gpointer        user_data;
     DvEngine       *eng;
@@ -194,6 +287,7 @@ struct _DvEngine {
     gint            load_gen;    /* incremented on each new load; stale threads discard results */
     gboolean        is_placeholder; /* TRUE only while the placeholder is actually being shown */
     gboolean        is_failed;      /* TRUE once every decode stage has given up for this load */
+    gboolean        is_damaged;     /* TRUE when the shown picture was salvaged from a corrupt file */
     GdkTexture     *placeholder_tex; /* pre-rendered, created on main thread */
     GdkTexture     *audio_icon_tex;  /* shown for audio with no picture; set from the main thread, guarded by lock */
     guint           placeholder_timer;   /* pending delayed-placeholder timer, 0 if none */
@@ -214,9 +308,9 @@ static GdkTexture *decode_pass_av (GCancellable *cancel, AVFormatContext *fmt_ct
 /* The one way a result reaches the main loop. Registered in eng->pending so
  * dv_engine_free can cancel anything still queued when the engine goes. */
 static void
-post_result (DvEngine *eng, DvEnginePassCb cb, gpointer user_data, gint gen,
-             GdkTexture *texture, int pass_width, int native_w, int native_h,
-             gboolean is_final, gboolean failed)
+post_result_ex (DvEngine *eng, DvEnginePassCb cb, gpointer user_data, gint gen,
+                GdkTexture *texture, int pass_width, int native_w, int native_h,
+                gboolean is_final, gboolean failed, gboolean damaged)
 {
     PassResult *r = g_new0 (PassResult, 1);
     r->texture    = texture;
@@ -225,6 +319,7 @@ post_result (DvEngine *eng, DvEnginePassCb cb, gpointer user_data, gint gen,
     r->native_h   = native_h;
     r->is_final   = is_final;
     r->failed     = failed;
+    r->damaged    = damaged;
     r->cb         = cb;
     r->user_data  = user_data;
     r->eng        = eng;
@@ -239,6 +334,15 @@ post_result (DvEngine *eng, DvEnginePassCb cb, gpointer user_data, gint gen,
     r->source_id = g_idle_add (deliver_idle, r);
     g_hash_table_add (eng->pending, r);
     g_mutex_unlock (&eng->lock);
+}
+
+static void
+post_result (DvEngine *eng, DvEnginePassCb cb, gpointer user_data, gint gen,
+             GdkTexture *texture, int pass_width, int native_w, int native_h,
+             gboolean is_final, gboolean failed)
+{
+    post_result_ex (eng, cb, user_data, gen, texture, pass_width, native_w, native_h,
+                    is_final, failed, FALSE);
 }
 
 /* ── Lifecycle ──────────────────────────────────────────────────────────── */
@@ -388,6 +492,7 @@ dv_engine_load (DvEngine      *eng,
      * delayed timer. Never true during the delay window itself. */
     eng->is_placeholder = FALSE;
     eng->is_failed      = FALSE;   /* a new attempt clears any earlier failure banner */
+    eng->is_damaged     = FALSE;   /* ... and any earlier corrupt-file notice */
     eng->is_hdr         = FALSE;   /* HDR is a property of one image, never carried to the next */
     dv_engine_cancel (eng);   /* the old thread keeps its own reference to the cancelled object */
 
@@ -443,9 +548,11 @@ dv_engine_load (DvEngine      *eng,
         eng->is_svg      = TRUE;
 
         GError *err = NULL;
-        dv_debug_log ("load: rsvg_handle_new_from_file %s, starting", path);
-        eng->svg_handle = rsvg_handle_new_from_file (path, &err);
-        dv_debug_log ("load: rsvg_handle_new_from_file returned, handle=%s",
+        dv_debug_log ("load: dv_svg_open %s, starting", path);
+        gboolean svg_salvaged = FALSE;
+        eng->svg_handle = dv_svg_open (path, &err, &svg_salvaged);
+        eng->is_damaged = eng->svg_handle && svg_salvaged;   /* cut or trimmed: the file is damaged */
+        dv_debug_log ("load: dv_svg_open returned, handle=%s",
                       eng->svg_handle ? "ok" : "NULL");
         if (err) {
             dv_debug_log ("load: SVG load error: %s", err->message);
@@ -453,8 +560,17 @@ dv_engine_load (DvEngine      *eng,
             g_error_free (err);
         }
         if (eng->svg_handle && svg_draws_nothing (eng->svg_handle)) {
-            dv_debug_log ("load: SVG draws nothing, treating as invalid");
-            g_clear_object (&eng->svg_handle);
+            /* context-fill icons draw nothing without a host colour: give them one before giving up */
+            RsvgHandle *painted = dv_svg_open_painted (path, DV_SVG_CONTEXT_COLOUR, NULL);
+            if (painted && !svg_draws_nothing (painted)) {
+                dv_debug_log ("load: SVG drew nothing, shown with context paint %s", DV_SVG_CONTEXT_COLOUR);
+                g_object_unref (eng->svg_handle);
+                eng->svg_handle = painted;
+            } else {
+                dv_debug_log ("load: SVG draws nothing, treating as invalid");
+                g_clear_object (&painted);
+                g_clear_object (&eng->svg_handle);
+            }
         }
         /* An SVG that failed is shown like any other failure: through the
          * raster path (placeholder texture), not the SVG renderer. */
@@ -480,9 +596,9 @@ dv_engine_load (DvEngine      *eng,
         /* For SVG, fire cb with native dimensions -- widget will call get_svg() */
         if (cb) {
             gint cur_gen = g_atomic_int_get (&eng->load_gen);
-            post_result (eng, cb, user_data, cur_gen,
-                         NULL, 0, eng->native_w, eng->native_h,
-                         TRUE, (eng->svg_handle == NULL));
+            post_result_ex (eng, cb, user_data, cur_gen,
+                            NULL, 0, eng->native_w, eng->native_h,
+                            TRUE, (eng->svg_handle == NULL), eng->is_damaged);
         }
         return;
     }
@@ -971,6 +1087,27 @@ load_run (LoadArgs *args)
         /* libwebp refused it: fall through to the other decoders */
     }
 
+    /* ── A PNG followed by more data (recovered files: gigabytes of junk) ─────
+     * libav would read the rest as further packets, minutes and several GB per load. The real image
+     * is the first `end` bytes: decode just those, and say the file is corrupted. */
+    {
+        goffset png_end = 0;
+        if (dv_png_check_end (path, &png_end) == DV_PNG_TRAILING) {
+            dv_debug_log ("load: PNG has data after IEND, decoding the first %" G_GOFFSET_FORMAT " bytes only", png_end);
+            GdkTexture *tex = decode_damaged_file (path, DV_MAX_DISPLAY_PX, DV_MAX_DISPLAY_PX, png_end, args->cancel);
+            if (tex) {
+                int w = gdk_texture_get_width (tex), h = gdk_texture_get_height (tex);
+                if (engine_set_native_size (eng, args->gen, w, h)) {
+                    post_result_ex (eng, args->cb, args->user_data, args->gen,
+                                    tex, w, w, h, TRUE, FALSE, TRUE);
+                    any_success = TRUE;
+                } else
+                    g_object_unref (tex);
+                goto fail_args;
+            }
+        }
+    }
+
     /* ── Try libavcodec, fall back to ffmpeg CLI on any failure ───────────
      * Suppress av_log during probe so errors from oversized images don't
      * clutter the console. If libavcodec can't handle the file (e.g. a
@@ -980,7 +1117,7 @@ load_run (LoadArgs *args)
     av_log_set_level (AV_LOG_QUIET);
 
     dv_debug_log ("load: avformat_open_input, starting");
-    int open_ok = (avformat_open_input (&fmt_ctx, path, NULL, NULL) == 0);
+    int open_ok = (open_input_cancellable (&fmt_ctx, path, args->cancel) == 0);
     dv_debug_log ("load: avformat_open_input returned open_ok=%d", open_ok);
     int info_ok = FALSE;
     if (open_ok) {
@@ -988,6 +1125,7 @@ load_run (LoadArgs *args)
         info_ok = (avformat_find_stream_info (fmt_ctx, NULL) == 0);
         dv_debug_log ("load: avformat_find_stream_info returned info_ok=%d", info_ok);
     }
+    if (g_cancellable_is_cancelled (args->cancel)) goto fail_args;   /* superseded: no fallback reads */
 
     av_log_set_level (av_log_level_saved);   /* restore */
 
@@ -1055,8 +1193,11 @@ load_run (LoadArgs *args)
              * libavcodec. Try read_image_dims_fast + GdkPixbuf fallback. */
             avformat_close_input (&fmt_ctx);
 
+            /* A PNG header sizes a picture libav cannot hold (legitimate). Any other file libav
+             * recognised but could not size is damaged: the pixbuf picture is flagged. */
             int fw = 0, fh = 0;
-            read_image_dims_fast (path, &fw, &fh);
+            gboolean damaged = !read_image_dims_fast (path, &fw, &fh);
+            if (damaged) read_image_dims_pixbuf (path, &fw, &fh);
             if (fw <= 0 || fh <= 0) goto fail_args;
 
             double scale = (fw > fh)
@@ -1070,11 +1211,12 @@ load_run (LoadArgs *args)
 
             if (LOAD_IS_STALE (eng, args->gen)) goto fail_args;
 
-            GdkTexture *tex = decode_via_ffmpeg_pipe (path, out_w, out_h);
+            GdkTexture *tex = damaged ? decode_damaged_file (path, out_w, out_h, 0, args->cancel)
+                                      : decode_via_ffmpeg_pipe (path, out_w, out_h);
             if (tex) {
-                post_result (eng, args->cb, args->user_data, args->gen,
-                             tex, out_w, out_w, out_h,
-                             TRUE, FALSE);
+                post_result_ex (eng, args->cb, args->user_data, args->gen,
+                                tex, out_w, out_w, out_h,
+                                TRUE, FALSE, damaged);
                 any_success = TRUE;
             }
             goto fail_args;
@@ -1219,6 +1361,20 @@ done_reading:
         av_packet_free (&pkt);
         avcodec_free_context (&codec_ctx);
 
+        /* libav opened a still image and produced no frame: the data is damaged. gdk-pixbuf (libjpeg,
+         * libpng) often still yields the part that is intact, so show that and say it is corrupt.
+         * Pixbuf reports no error for such files, so the damage is known only from libav's refusal. */
+        if (all_frames->len == 0 && !single_frame && !g_cancellable_is_cancelled (args->cancel) &&
+            !LOAD_IS_STALE (eng, args->gen)) {
+            GdkTexture *salvage = decode_damaged_file (path, native_w, native_h, 0, args->cancel);
+            dv_debug_log ("load: libav decoded no frame, partial gdk-pixbuf salvage %s", salvage ? "ok" : "failed");
+            if (salvage) {
+                post_result_ex (eng, args->cb, args->user_data, args->gen,
+                                salvage, native_w, native_w, native_h, TRUE, FALSE, TRUE);
+                any_success = TRUE;
+            }
+        }
+
         if (g_cancellable_is_cancelled (args->cancel) || all_frames->len == 0) {
             g_ptr_array_free (all_frames, TRUE);
             g_array_free (all_delays, TRUE);
@@ -1246,7 +1402,7 @@ done_reading:
              * seek and re-read would scan the whole file for nothing. */
             AVFormatContext *ladder_ctx = NULL;
             if (!single_frame &&
-                avformat_open_input (&ladder_ctx, path, NULL, NULL) >= 0 &&
+                open_input_cancellable (&ladder_ctx, path, args->cancel) >= 0 &&
                 avformat_find_stream_info (ladder_ctx, NULL) >= 0) {
 
                 for (int i = 0; DV_LADDER[i] != 0 &&
@@ -1336,6 +1492,7 @@ deliver_idle (gpointer data)
         if (r->eng && r->is_final) {
             r->eng->is_placeholder = FALSE;
             r->eng->is_failed      = r->failed;
+            r->eng->is_damaged     = r->damaged;
             if (r->eng->placeholder_timer) {
                 g_source_remove (r->eng->placeholder_timer);
                 r->eng->placeholder_timer = 0;
@@ -1450,6 +1607,12 @@ gboolean
 dv_engine_is_failed (DvEngine *eng)
 {
     return eng->is_failed;
+}
+
+gboolean
+dv_engine_is_damaged (DvEngine *eng)
+{
+    return eng->is_damaged;
 }
 
 void

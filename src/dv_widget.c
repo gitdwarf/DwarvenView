@@ -85,6 +85,32 @@ typedef struct {
 
 /* ── Forward declarations ───────────────────────────────────────────────── */
 
+/* Bold white text with a drop shadow, centred low in the widget. */
+static void
+draw_notice (DvWidget *self, GtkSnapshot *snap, const char *msg, int width, int height)
+{
+    PangoLayout *layout = gtk_widget_create_pango_layout (GTK_WIDGET (self), msg);
+    PangoFontDescription *fd = pango_font_description_from_string ("Sans Bold 14");
+    pango_layout_set_font_description (layout, fd);
+    pango_font_description_free (fd);
+
+    int tw, th;
+    pango_layout_get_pixel_size (layout, &tw, &th);
+    float tx = ((float)width  - tw) / 2.0f;
+    float ty = (float)height * 0.72f;
+
+    gtk_snapshot_save (snap);
+    gtk_snapshot_translate (snap, &GRAPHENE_POINT_INIT (tx, ty));
+    GdkRGBA shadow = { 0, 0, 0, 0.7 };
+    gtk_snapshot_translate (snap, &GRAPHENE_POINT_INIT (1, 1));
+    gtk_snapshot_append_layout (snap, layout, &shadow);
+    gtk_snapshot_translate (snap, &GRAPHENE_POINT_INIT (-1, -1));
+    GdkRGBA fg = { 1, 1, 1, 0.95 };
+    gtk_snapshot_append_layout (snap, layout, &fg);
+    gtk_snapshot_restore (snap);
+    g_object_unref (layout);
+}
+
 static void     dv_widget_snapshot      (GtkWidget *w, GtkSnapshot *snap);
 static void     dv_widget_size_allocate (GtkWidget *w, int width, int height, int baseline);
 static void     dv_widget_dispose       (GObject *obj);
@@ -761,35 +787,16 @@ dv_widget_snapshot (GtkWidget *w, GtkSnapshot *snap)
     }
 
 draw_overlay:
-    /* ── Placeholder text overlay ──────────────────────────────────────── */
-    if (dv_engine_is_placeholder (self->engine) || dv_engine_is_failed (self->engine)) {
-        /* is_placeholder and is_failed are set together, on the main thread,
-         * before this draw can run, so at most one is ever true here -- the
-         * ?: just picks which text goes with whichever one it is. */
-        const char *msg = dv_engine_is_failed (self->engine)
-            ? "Not a valid image file"
-            : "Loading\xe2\x80\xa6";
-        PangoLayout *layout = gtk_widget_create_pango_layout (GTK_WIDGET (self), msg);
-        PangoFontDescription *fd = pango_font_description_from_string ("Sans Bold 14");
-        pango_layout_set_font_description (layout, fd);
-        pango_font_description_free (fd);
-
-        int tw, th;
-        pango_layout_get_pixel_size (layout, &tw, &th);
-        float tx = ((float)width  - tw) / 2.0f;
-        float ty = (float)height * 0.72f;
-
-        gtk_snapshot_save (snap);
-        gtk_snapshot_translate (snap, &GRAPHENE_POINT_INIT (tx, ty));
-        GdkRGBA shadow = { 0, 0, 0, 0.7 };
-        gtk_snapshot_translate (snap, &GRAPHENE_POINT_INIT (1, 1));
-        gtk_snapshot_append_layout (snap, layout, &shadow);
-        gtk_snapshot_translate (snap, &GRAPHENE_POINT_INIT (-1, -1));
-        GdkRGBA fg = { 1, 1, 1, 0.95 };
-        gtk_snapshot_append_layout (snap, layout, &fg);
-        gtk_snapshot_restore (snap);
-        g_object_unref (layout);
-    }
+    /* ── Status text overlay ───────────────────────────────────────────── */
+    const char *notice = NULL;
+    if (dv_engine_is_failed (self->engine))
+        notice = "Not a valid image file";
+    else if (dv_engine_is_placeholder (self->engine))
+        notice = "Loading\xe2\x80\xa6";   /* is_placeholder and is_failed are set together, so at most one is true */
+    else if (dv_engine_is_damaged (self->engine))
+        notice = "This file appears to be corrupted. Showing what could be read.";
+    if (notice)
+        draw_notice (self, snap, notice, width, height);
 
     /* Draw rubber-band box if active */
     if (self->boxing) {

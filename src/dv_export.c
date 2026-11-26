@@ -1,4 +1,5 @@
 #include "dv_export.h"
+#include "dv_svg_open.h"
 #include <math.h>
 
 #include <glib.h>
@@ -301,7 +302,7 @@ export_svg (const char           *source_path,
             const DvPrefs         *prefs)
 {
     GError     *err  = NULL;
-    RsvgHandle *svg  = rsvg_handle_new_from_file (source_path, &err);
+    RsvgHandle *svg  = dv_svg_open (source_path, &err, NULL);
     if (!svg) {
         DvExportResult *r = result_fail (err ? err->message : "SVG load failed");
         g_clear_error (&err);

@@ -28,6 +28,8 @@ dwarvenview_sources = files(
   'dv_dialog_keys.c',
   'dv_debug.c',
   'dv_viewable.c',
+  'dv_svg_open.c',
+  'dv_png_extent.c',
 )
 
 dwarvenview_deps = [gtk4, rsvg, cairo, glib, gobject, giounix,

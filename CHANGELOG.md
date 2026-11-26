@@ -2,6 +2,52 @@
 
 All notable changes to DwarvenView. Newest first. Dates are YYYY-MM-DD.
 
+## 0.5.69 - 2026-11-22
+### Documentation
+- README: a Screenshots section (main window, crop and zoom, export, properties, preferences, and two damaged files with the corrupted notice), a "Damaged and recovered files" entry under What it does, and the new source files in the directory layout. The images live in `docs/screenshots/` in the repository and are not part of the source archive.
+- No code changes.
+
+## 0.5.68 - 2026-11-19
+### Fixed
+- Memory and time on huge damaged files. A PNG followed by gigabytes of junk (recovered files of 34 GB and 68 GB were seen) made libav read the junk as further frames: measured 4.2 GB of memory for a 2 GB tail and minutes of probing, twice per load, and a load abandoned by moving on kept going to the end. On a machine short of memory several such loads at once look like a crash. Now:
+  - libav loads stop when the load is cancelled (an interrupt hook on both opens), and a cancelled load no longer falls through to the slower decoders.
+  - A PNG is checked by walking its chunk headers (a few bytes read per chunk, however big the file). If data follows IEND, only the real image is decoded, from the first bytes of the file, in well under a second, and it is flagged as corrupted.
+- An SVG that needed cutting or trimming is now flagged as corrupted, like the images. The flag was being lost when the SVG result was delivered.
+- An SVG with a second document or junk containing its own closing tag after the first now steps back through the closing tags until one parses (it only tried the last).
+### Added
+- Tests `png-extent` (chunk walk: clean, NUL padding, garbage, truncated, 3 GB sparse tail in under a second, absurd chunk length), `cancel-stops-reading` (a load superseded while libav is inside a 6 GB file stops within seconds; fails with the hook removed) and more `damaged-image` and `svg-open` checks.
+### Known limit
+- A JPEG with a huge junk tail still has libav read it. Only PNG has a cheap structural end check.
+
+## 0.5.67 - 2026-11-18
+### Fixed
+- SVGs with junk after the closing tag (not NUL padding: a cut-off fragment of the next recovered file, say) failed with "Extra content at the end of the document". If the normal open fails, the file is now cut after its last `</svg>` and retried.
+- Firefox-style icons that paint with `fill="context-fill"` or `context-stroke` and supply no colour drew nothing and were refused. They are now retried with a default colour (mid grey, `DV_SVG_CONTEXT_COLOUR`, which shows on both black and white) and displayed. An SVG with no context paint that draws nothing is still refused.
+### Added
+- `svg-open` test: cut after the closing tag (with a control showing the stock opener refuses it), context paint substitution, repaint of a context-fill SVG including NUL padding, and the no-context failure.
+
+## 0.5.66 - 2026-11-18
+### Fixed
+- Damaged-image salvage (0.5.65) used gdk-pixbuf's whole-file loader, which discards everything on the first error. A recovered 43 MB JPEG made of glued-together fragments ("two SOF markers") therefore still showed "Not a valid image file". The salvage now feeds the file to the incremental loader and keeps the rows decoded before the damage, matching what Okular shows. Scaled to the display size while decoding.
+### Changed
+- The pixbuf-to-texture step is now one shared function.
+
+## 0.5.65 - 2026-11-18
+### Added
+- A damaged image that libav cannot decode, but gdk-pixbuf can partly read, is now shown instead of "Not a valid image file", with the notice "This file appears to be corrupted. Showing what could be read." drawn over it. Typical case: a recovered JPEG cut off near its start (mostly grey, with whatever survived).
+- Test `damaged-image`: intact JPEG (no notice), header-only JPEG (shown and flagged, original size reported), lenient truncations (still shown), non-image (still fails, not flagged), flag cleared on the next load.
+### Changed
+- Images libav recognises but cannot size are now sized from the header by gdk-pixbuf (any format), not by a PNG-only reader that gave up on everything else.
+### Known limit
+- A truncated JPEG that libav is lenient about (cut after enough data) still displays with no notice: libav sets no corruption flag, so DwarvenView cannot tell it from a good file.
+- A damaged SVG or one that fails parsing is still "Not a valid image file".
+
+## 0.5.64 - 2026-11-17
+### Fixed
+- SVG files with a block of NUL bytes after the closing tag (typical of recovered or padded files) failed with "not a valid image file" on systems with newer libxml2 or librsvg, which refuse trailing NULs. DwarvenView now strips the NUL tail in memory and opens the file. UTF-16 files are left alone, and files over 256 MiB are still opened directly from disk, unsalvaged. Export from such an SVG uses the same opener.
+### Added
+- Test `svg-open`: the trim rule, padded and plain SVGs, relative image links after salvage, and empty, all-NUL and garbage files.
+
 ## 0.5.63 - 2026-11-02
 ### Fixed
 - Next and previous skipped WebP files (still and animated): they could be opened directly but were never browsed to. The file check looked for the WebP marker four bytes too early. Fixed.
